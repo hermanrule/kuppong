@@ -1,0 +1,50 @@
+
+import React from "react";
+import { TrendingUp, TrendingDown, Target, Flame } from "lucide-react";
+import { motion } from "framer-motion";
+
+export default function StatsBar({ coupons }) {
+  const activeCoupons = coupons.filter(c => c.status === 'pending').length;
+  const totalCoupons = coupons.length;
+  const wonCoupons = coupons.filter(c => c.status === 'won').length;
+  const winRate = totalCoupons > 0 ? ((wonCoupons / totalCoupons) * 100) : 0;
+  const totalProfit = coupons.reduce((sum, c) => sum + ((c.actual_return || 0) - (c.stake || 0)), 0);
+
+  const sortedCoupons = [...coupons]
+    .filter(c => c.status !== 'pending')
+    .sort((a, b) => new Date(b.date || b.created_date) - new Date(a.date || a.created_date));
+  
+  let streak = 0;
+  for (const coupon of sortedCoupons) {
+    if (coupon.status === 'won') streak++;
+    else break;
+  }
+
+  const stats = [
+    { icon: Target, label: "Aktive", value: activeCoupons, gradient: "from-blue-500 to-cyan-500", iconColor: "text-blue-400" },
+    { icon: TrendingUp, label: "Winrate", value: `${winRate.toFixed(0)}%`, gradient: "from-emerald-500 to-teal-500", iconColor: "text-emerald-400" },
+    { icon: totalProfit >= 0 ? TrendingUp : TrendingDown, label: "Profit", value: `${totalProfit >= 0 ? '+' : ''}${totalProfit.toFixed(0)}`, gradient: totalProfit >= 0 ? "from-emerald-500 to-teal-500" : "from-red-500 to-pink-500", iconColor: totalProfit >= 0 ? "text-emerald-400" : "text-red-400" },
+    { icon: Flame, label: "Streak", value: `${streak} 🔥`, gradient: "from-orange-500 to-red-500", iconColor: "text-orange-400" },
+  ];
+
+  return (
+    <div className="grid grid-cols-4 gap-3 mb-8">
+      {stats.map((stat, index) => (
+        <motion.div
+          key={stat.label}
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: index * 0.1 }}
+          className="card-premium rounded-2xl p-4 hover:scale-105 border border-slate-700/50 relative overflow-hidden group"
+        >
+          <div className={`absolute inset-0 bg-gradient-to-br ${stat.gradient} opacity-0 group-hover:opacity-10 transition-opacity`} />
+          <div className="relative z-10 flex flex-col items-center text-center">
+            <stat.icon className={`w-6 h-6 mb-2 ${stat.iconColor}`} />
+            <p className="text-[10px] text-slate-500 font-bold tracking-wide mb-1">{stat.label}</p>
+            <p className={`text-xl font-black ${stat.iconColor}`}>{stat.value}</p>
+          </div>
+        </motion.div>
+      ))}
+    </div>
+  );
+}

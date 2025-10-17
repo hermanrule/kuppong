@@ -1,0 +1,343 @@
+import React, { useState } from "react";
+import { base44 } from "@/api/base44Client";
+import { useQuery } from "@tanstack/react-query";
+import { motion, AnimatePresence } from "framer-motion";
+import { Flame, Trophy, Target, Diamond, Zap, Star, TrendingUp, Award, Sparkles, ChevronRight } from "lucide-react";
+
+export default function BadgesPage() {
+  const [selectedBadge, setSelectedBadge] = useState(null);
+
+  const { data: coupons, isLoading } = useQuery({
+    queryKey: ['all-coupons'],
+    queryFn: () => base44.entities.Coupon.list('-created_date'),
+    initialData: [],
+  });
+
+  const wonCoupons = coupons.filter(c => c.status === 'won');
+  const totalProfit = coupons.reduce((sum, c) => sum + ((c.actual_return || 0) - (c.stake || 0)), 0);
+  const winRate = coupons.length > 0 ? (wonCoupons.length / coupons.length) * 100 : 0;
+
+  const sortedCoupons = [...coupons]
+    .filter(c => c.status !== 'pending')
+    .sort((a, b) => new Date(b.date || b.created_date) - new Date(a.date || a.created_date));
+  
+  let currentStreak = 0;
+  let longestStreak = 0;
+  let tempStreak = 0;
+  
+  for (const coupon of sortedCoupons) {
+    if (coupon.status === 'won') {
+      if (tempStreak >= 0) tempStreak++;
+      else tempStreak = 1;
+    } else {
+      if (tempStreak < 0) tempStreak--;
+      else tempStreak = -1;
+    }
+    if (Math.abs(tempStreak) > Math.abs(longestStreak)) {
+      longestStreak = tempStreak;
+    }
+  }
+  
+  for (const coupon of sortedCoupons) {
+    if (coupon.status === 'won') currentStreak++;
+    else break;
+  }
+
+  const highestOddsWon = Math.max(...wonCoupons.map(c => c.total_odds || 0), 0);
+  const biggestWin = Math.max(...coupons.map(c => (c.actual_return || 0) - (c.stake || 0)), 0);
+  const perfectCoupons = wonCoupons.filter(c => c.matches?.every(m => m.status === 'win')).length;
+
+  const badges = [
+    {
+      id: 'first_win',
+      name: 'Første Seier',
+      description: 'Vinn din første kupong',
+      icon: Trophy,
+      color: '#FF9500',
+      unlocked: wonCoupons.length >= 1,
+      progress: wonCoupons.length,
+      target: 1
+    },
+    {
+      id: 'hot_streak',
+      name: 'Hot Streak',
+      description: 'Vinn 5 kuponger på rad',
+      icon: Flame,
+      color: '#FF3B30',
+      unlocked: longestStreak >= 5,
+      progress: Math.abs(longestStreak),
+      target: 5
+    },
+    {
+      id: 'diamond_hands',
+      name: 'Diamond Hands',
+      description: 'Vinn kupong med 10+ odds',
+      icon: Diamond,
+      color: '#00C7BE',
+      unlocked: highestOddsWon >= 10,
+      progress: highestOddsWon,
+      target: 10
+    },
+    {
+      id: 'sharp',
+      name: 'Sharp',
+      description: '70%+ winrate (min 20 kuponger)',
+      icon: Target,
+      color: '#34C759',
+      unlocked: coupons.length >= 20 && winRate >= 70,
+      progress: coupons.length >= 20 ? winRate : (coupons.length / 20) * 100,
+      target: coupons.length >= 20 ? 70 : 100,
+      suffix: coupons.length >= 20 ? '%' : ' kuponger'
+    },
+    {
+      id: 'veteran',
+      name: 'Veteran',
+      description: 'Opprett 50 kuponger totalt',
+      icon: Award,
+      color: '#AF52DE',
+      unlocked: coupons.length >= 50,
+      progress: coupons.length,
+      target: 50
+    },
+    {
+      id: 'profitable',
+      name: 'Profitabel',
+      description: 'Oppnå +1000 kr total profit',
+      icon: TrendingUp,
+      color: '#30D158',
+      unlocked: totalProfit >= 1000,
+      progress: totalProfit,
+      target: 1000,
+      suffix: ' kr'
+    },
+    {
+      id: 'big_win',
+      name: 'Stor Gevinst',
+      description: 'Vinn 500kr+ på én kupong',
+      icon: Sparkles,
+      color: '#FFD60A',
+      unlocked: biggestWin >= 500,
+      progress: biggestWin,
+      target: 500,
+      suffix: ' kr'
+    },
+    {
+      id: 'perfectionist',
+      name: 'Perfeksjonist',
+      description: '10 perfekte kuponger',
+      icon: Star,
+      color: '#BF5AF2',
+      unlocked: perfectCoupons >= 10,
+      progress: perfectCoupons,
+      target: 10
+    },
+    {
+      id: 'high_roller',
+      name: 'High Roller',
+      description: 'Sats 1000kr på én kupong',
+      icon: Zap,
+      color: '#FF2D55',
+      unlocked: Math.max(...coupons.map(c => c.stake || 0), 0) >= 1000,
+      progress: Math.max(...coupons.map(c => c.stake || 0), 0),
+      target: 1000,
+      suffix: ' kr'
+    }
+  ];
+
+  const unlockedBadges = badges.filter(b => b.unlocked);
+
+  return (
+    <div className="min-h-screen px-4 py-6 max-w-2xl mx-auto">
+      {/* Header */}
+      <div className="mb-6">
+        <h1 className="text-3xl font-bold text-white mb-2">Prestasjoner</h1>
+        <p className="text-slate-400">{unlockedBadges.length} av {badges.length} oppnådd</p>
+      </div>
+
+      {/* Progress Overview */}
+      <div className="mb-6 card-glass rounded-2xl p-4">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-sm font-medium text-slate-400">Fremdrift</span>
+          <span className="text-sm font-semibold text-white">{Math.round((unlockedBadges.length / badges.length) * 100)}%</span>
+        </div>
+        <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: `${(unlockedBadges.length / badges.length) * 100}%` }}
+            transition={{ duration: 1, ease: "easeOut" }}
+            className="h-full bg-gradient-to-r from-blue-500 to-purple-500 rounded-full"
+          />
+        </div>
+      </div>
+
+      {/* Badges List */}
+      <div className="space-y-3">
+        {badges.map((badge, idx) => {
+          const Icon = badge.icon;
+          const progressPercent = badge.target > 0 ? Math.min((badge.progress / badge.target) * 100, 100) : 0;
+          
+          return (
+            <motion.button
+              key={badge.id}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: idx * 0.05 }}
+              onClick={() => setSelectedBadge(badge)}
+              className="w-full"
+            >
+              <div className={`card-glass rounded-2xl p-4 flex items-center gap-4 transition-all ${
+                badge.unlocked ? 'opacity-100' : 'opacity-60'
+              }`}>
+                {/* Icon */}
+                <div 
+                  className="w-14 h-14 rounded-full flex items-center justify-center flex-shrink-0"
+                  style={{ 
+                    backgroundColor: badge.unlocked ? `${badge.color}20` : 'rgba(71, 85, 105, 0.3)'
+                  }}
+                >
+                  <Icon 
+                    className="w-7 h-7" 
+                    style={{ color: badge.unlocked ? badge.color : '#64748b' }}
+                  />
+                </div>
+
+                {/* Content */}
+                <div className="flex-1 text-left">
+                  <h3 className="font-semibold text-white mb-1">{badge.name}</h3>
+                  <p className="text-xs text-slate-400 mb-2">{badge.description}</p>
+                  
+                  {/* Progress Bar */}
+                  {!badge.unlocked && (
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                        <div 
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{ 
+                            width: `${progressPercent}%`,
+                            backgroundColor: badge.color
+                          }}
+                        />
+                      </div>
+                      <span className="text-xs text-slate-500 font-medium">
+                        {badge.progress.toFixed(0)}{badge.suffix || ''}/{badge.target}{badge.suffix || ''}
+                      </span>
+                    </div>
+                  )}
+
+                  {badge.unlocked && (
+                    <span className="text-xs font-medium" style={{ color: badge.color }}>
+                      ✓ Fullført
+                    </span>
+                  )}
+                </div>
+
+                {/* Chevron */}
+                <ChevronRight className="w-5 h-5 text-slate-600" />
+              </div>
+            </motion.button>
+          );
+        })}
+      </div>
+
+      {/* Empty State */}
+      {coupons.length === 0 && (
+        <div className="mt-12 text-center">
+          <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-slate-800/50 flex items-center justify-center">
+            <Trophy className="w-10 h-10 text-slate-600" />
+          </div>
+          <p className="text-slate-400 font-medium mb-2">Ingen prestasjoner ennå</p>
+          <p className="text-sm text-slate-500">Opprett kuponger for å låse opp badges</p>
+        </div>
+      )}
+
+      {/* Detail Modal */}
+      <AnimatePresence>
+        {selectedBadge && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSelectedBadge(null)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ y: 100, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 100, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-slate-900 rounded-3xl overflow-hidden shadow-2xl"
+            >
+              {/* Header */}
+              <div 
+                className="p-8 text-center"
+                style={{ 
+                  background: selectedBadge.unlocked 
+                    ? `linear-gradient(135deg, ${selectedBadge.color}15, ${selectedBadge.color}05)` 
+                    : 'linear-gradient(135deg, rgba(71, 85, 105, 0.2), rgba(71, 85, 105, 0.05))'
+                }}
+              >
+                <div 
+                  className="w-24 h-24 mx-auto mb-4 rounded-full flex items-center justify-center"
+                  style={{ 
+                    backgroundColor: selectedBadge.unlocked ? `${selectedBadge.color}20` : 'rgba(71, 85, 105, 0.3)'
+                  }}
+                >
+                  <selectedBadge.icon 
+                    className="w-12 h-12" 
+                    style={{ color: selectedBadge.unlocked ? selectedBadge.color : '#64748b' }}
+                  />
+                </div>
+                
+                <h2 className="text-2xl font-bold text-white mb-2">{selectedBadge.name}</h2>
+                <p className="text-sm text-slate-400">{selectedBadge.description}</p>
+              </div>
+
+              {/* Progress/Status */}
+              <div className="p-6 bg-slate-950/50">
+                {selectedBadge.unlocked ? (
+                  <div className="text-center">
+                    <div 
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold"
+                      style={{ 
+                        backgroundColor: `${selectedBadge.color}20`,
+                        color: selectedBadge.color
+                      }}
+                    >
+                      ✓ Fullført
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="flex justify-between items-center mb-3">
+                      <span className="text-sm font-medium text-slate-400">Fremdrift</span>
+                      <span className="text-sm font-semibold text-white">
+                        {selectedBadge.progress.toFixed(0)}{selectedBadge.suffix || ''} / {selectedBadge.target}{selectedBadge.suffix || ''}
+                      </span>
+                    </div>
+                    <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
+                      <div 
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{ 
+                          width: `${Math.min((selectedBadge.progress / selectedBadge.target) * 100, 100)}%`,
+                          backgroundColor: selectedBadge.color
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Close Button */}
+              <button
+                onClick={() => setSelectedBadge(null)}
+                className="w-full py-4 text-center text-white font-semibold bg-slate-800/50 hover:bg-slate-800 transition-colors"
+              >
+                Lukk
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

@@ -1,0 +1,305 @@
+import React from "react";
+import { base44 } from "@/api/base44Client";
+import { useQuery } from "@tanstack/react-query";
+import { Trophy, Target, TrendingUp, Calendar, Clock, Award } from "lucide-react";
+import { motion } from "framer-motion";
+
+export default function AnalysePage() {
+  const { data: coupons, isLoading } = useQuery({
+    queryKey: ['all-coupons'],
+    queryFn: () => base44.entities.Coupon.list('-created_date'),
+    initialData: [],
+  });
+
+  const stats = {
+    total: coupons.length,
+    won: coupons.filter(c => c.status === 'won').length,
+    lost: coupons.filter(c => c.status === 'lost').length,
+    totalStake: coupons.reduce((sum, c) => sum + (c.stake || 0), 0),
+    totalReturn: coupons.reduce((sum, c) => sum + (c.actual_return || 0), 0),
+  };
+
+  stats.profit = stats.totalReturn - stats.totalStake;
+  stats.roi = stats.totalStake > 0 ? ((stats.profit / stats.totalStake) * 100) : 0;
+  stats.winRate = stats.total > 0 ? ((stats.won / stats.total) * 100) : 0;
+
+  // Personlige rekorder
+  const highestOdds = Math.max(...coupons.filter(c => c.status === 'won').map(c => c.total_odds || 0), 0);
+  const biggestWin = Math.max(...coupons.map(c => (c.actual_return || 0) - (c.stake || 0)), 0);
+  
+  // Beregn lengste streak
+  const sortedCoupons = [...coupons]
+    .filter(c => c.status !== 'pending')
+    .sort((a, b) => new Date(b.date || b.created_date) - new Date(a.date || a.created_date));
+  
+  let longestStreak = 0;
+  let tempStreak = 0;
+  
+  for (const coupon of sortedCoupons) {
+    if (coupon.status === 'won') {
+      if (tempStreak >= 0) tempStreak++;
+      else tempStreak = 1;
+    } else {
+      if (tempStreak < 0) tempStreak--;
+      else tempStreak = -1;
+    }
+    if (Math.abs(tempStreak) > longestStreak) {
+      longestStreak = Math.abs(tempStreak);
+    }
+  }
+
+  // BETTING HEATMAP - Analyse per dag og marked
+  const dayStats = {};
+  const hourStats = {};
+  const marketStats = {};
+  const leagueStats = {};
+
+  coupons.forEach(coupon => {
+    const date = new Date(coupon.date || coupon.created_date);
+    const dayName = ['Søndag', 'Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lørdag'][date.getDay()];
+    const hour = date.getHours();
+    
+    // Stats per dag
+    if (!dayStats[dayName]) {
+      dayStats[dayName] = { total: 0, won: 0, profit: 0 };
+    }
+    dayStats[dayName].total++;
+    if (coupon.status === 'won') dayStats[dayName].won++;
+    dayStats[dayName].profit += (coupon.actual_return || 0) - (coupon.stake || 0);
+
+    // Stats per time
+    const hourRange = `${hour}:00-${hour + 1}:00`;
+    if (!hourStats[hourRange]) {
+      hourStats[hourRange] = { total: 0, won: 0 };
+    }
+    hourStats[hourRange].total++;
+    if (coupon.status === 'won') hourStats[hourRange].won++;
+
+    // Stats per marked
+    coupon.matches?.forEach(match => {
+      const betType = match.bet_type;
+      if (!marketStats[betType]) {
+        marketStats[betType] = { total: 0, won: 0 };
+      }
+      marketStats[betType].total++;
+      if (match.status === 'win') marketStats[betType].won++;
+
+      // Stats per liga
+      if (match.league) {
+        if (!leagueStats[match.league]) {
+          leagueStats[match.league] = { total: 0, won: 0 };
+        }
+        leagueStats[match.league].total++;
+        if (match.status === 'win') leagueStats[match.league].won++;
+      }
+    });
+  });
+
+  // Finn beste/verste dag
+  const days = Object.entries(dayStats)
+    .map(([day, data]) => ({
+      day,
+      ...data,
+      winRate: data.total > 0 ? (data.won / data.total) * 100 : 0
+    }))
+    .sort((a, b) => b.winRate - a.winRate);
+
+  const bestDay = days[0];
+  const worstDay = days[days.length - 1];
+
+  // Finn beste markeder
+  const topMarkets = Object.entries(marketStats)
+    .map(([type, data]) => ({
+      type,
+      ...data,
+      winRate: data.total > 0 ? (data.won / data.total) * 100 : 0
+    }))
+    .filter(m => m.total >= 3)
+    .sort((a, b) => b.winRate - a.winRate)
+    .slice(0, 5);
+
+  // Finn beste ligaer
+  const topLeagues = Object.entries(leagueStats)
+    .map(([league, data]) => ({
+      league,
+      ...data,
+      winRate: data.total > 0 ? (data.won / data.total) * 100 : 0
+    }))
+    .filter(l => l.total >= 3)
+    .sort((a, b) => b.winRate - a.winRate)
+    .slice(0, 5);
+
+  return (
+    <div className="min-h-screen px-4 py-6 max-w-2xl mx-auto">
+      <div className="mb-8 text-center">
+        <h1 className="text-3xl font-black mb-2 bg-gradient-to-r from-blue-400 via-purple-400 to-pink-400 bg-clip-text text-transparent">
+          Analyse
+        </h1>
+        <p className="text-slate-400 text-sm">Dine betting-mønstre og statistikk</p>
+      </div>
+
+      {isLoading ? (
+        <div className="flex justify-center py-12">
+          <div className="w-12 h-12 border-4 border-blue-500/30 border-t-blue-500 rounded-full animate-spin"></div>
+        </div>
+      ) : coupons.length === 0 ? (
+        <div className="card-glass rounded-2xl p-12 text-center">
+          <Trophy className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+          <p className="text-gray-300 font-semibold mb-2">Ingen data ennå</p>
+          <p className="text-sm text-gray-500">Opprett noen kuponger for å se analyse</p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Hovedstatistikk */}
+          <div className="grid grid-cols-2 gap-4">
+            <motion.div 
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="card-premium rounded-2xl p-6"
+            >
+              <Target className="w-6 h-6 text-emerald-400 mb-3" />
+              <p className="text-xs text-gray-400 font-semibold mb-1">VINNERRATE</p>
+              <p className="text-4xl font-black text-emerald-400">{stats.winRate.toFixed(0)}%</p>
+              <p className="text-xs text-gray-500 mt-2">{stats.won} av {stats.total}</p>
+            </motion.div>
+
+            <motion.div 
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.1 }}
+              className="card-premium rounded-2xl p-6"
+            >
+              <TrendingUp className="w-6 h-6 text-blue-400 mb-3" />
+              <p className="text-xs text-gray-400 font-semibold mb-1">TOTAL PROFIT</p>
+              <p className={`text-4xl font-black ${stats.profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                {stats.profit >= 0 ? '+' : ''}{stats.profit.toFixed(0)}
+              </p>
+              <p className="text-xs text-gray-500 mt-2">kr av {stats.totalStake.toFixed(0)} kr</p>
+            </motion.div>
+          </div>
+
+          {/* Personlige Rekorder */}
+          {(highestOdds > 0 || biggestWin > 0 || longestStreak > 0) && (
+            <div className="card-premium rounded-2xl p-5">
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <Award className="w-5 h-5 text-amber-400" />
+                Personlige Rekorder
+              </h3>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="text-center p-3 bg-amber-500/10 rounded-xl border border-amber-500/20">
+                  <Trophy className="w-5 h-5 text-amber-400 mx-auto mb-2" />
+                  <p className="text-2xl font-black text-amber-400">{highestOdds.toFixed(2)}</p>
+                  <p className="text-xs text-gray-400 mt-1">Høyeste odds</p>
+                </div>
+                <div className="text-center p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20">
+                  <Trophy className="w-5 h-5 text-emerald-400 mx-auto mb-2" />
+                  <p className="text-2xl font-black text-emerald-400">{biggestWin.toFixed(0)}</p>
+                  <p className="text-xs text-gray-400 mt-1">Største gevinst</p>
+                </div>
+                <div className="text-center p-3 bg-purple-500/10 rounded-xl border border-purple-500/20">
+                  <Trophy className="w-5 h-5 text-purple-400 mx-auto mb-2" />
+                  <p className="text-2xl font-black text-purple-400">{longestStreak}</p>
+                  <p className="text-xs text-gray-400 mt-1">Lengste streak</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* BETTING HEATMAP */}
+          {days.length > 0 && (
+            <div className="card-premium rounded-2xl p-5">
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-blue-400" />
+                Betting Heatmap
+              </h3>
+
+              {/* Beste/verste dag */}
+              {bestDay && worstDay && (
+                <div className="grid grid-cols-2 gap-3 mb-4">
+                  <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20">
+                    <p className="text-xs text-emerald-400 font-bold mb-1">✅ BESTE DAG</p>
+                    <p className="text-lg font-black text-white">{bestDay.day}</p>
+                    <p className="text-sm text-emerald-400">{bestDay.winRate.toFixed(0)}% winrate</p>
+                  </div>
+                  <div className="p-3 bg-red-500/10 rounded-xl border border-red-500/20">
+                    <p className="text-xs text-red-400 font-bold mb-1">❌ VERSTE DAG</p>
+                    <p className="text-lg font-black text-white">{worstDay.day}</p>
+                    <p className="text-sm text-red-400">{worstDay.winRate.toFixed(0)}% winrate</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Ukedager oversikt */}
+              <div className="space-y-2">
+                {days.map((day) => {
+                  const intensity = day.winRate / 100;
+                  const bgColor = day.winRate >= 70 ? 'bg-emerald-500' : 
+                                 day.winRate >= 50 ? 'bg-blue-500' : 
+                                 day.winRate >= 30 ? 'bg-amber-500' : 'bg-red-500';
+                  
+                  return (
+                    <div key={day.day} className="flex items-center gap-3">
+                      <span className="text-xs font-bold text-slate-400 w-20">{day.day}</span>
+                      <div className="flex-1 h-8 bg-slate-800/50 rounded-lg overflow-hidden">
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{ width: `${day.winRate}%` }}
+                          className={`h-full ${bgColor} flex items-center justify-end px-2`}
+                        >
+                          <span className="text-xs font-bold text-white">{day.winRate.toFixed(0)}%</span>
+                        </motion.div>
+                      </div>
+                      <span className="text-xs text-slate-500 w-12 text-right">{day.total} spill</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Beste Markeder */}
+          {topMarkets.length > 0 && (
+            <div className="card-premium rounded-2xl p-5">
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <Target className="w-5 h-5 text-purple-400" />
+                Dine Beste Markeder
+              </h3>
+              <div className="space-y-2">
+                {topMarkets.map((market, idx) => (
+                  <div key={idx} className="flex items-center justify-between p-3 bg-white/5 rounded-xl">
+                    <div>
+                      <p className="text-sm font-bold text-white">{market.type}</p>
+                      <p className="text-xs text-gray-400">{market.won}/{market.total} truffet</p>
+                    </div>
+                    <span className="text-xl font-black text-emerald-400">{market.winRate.toFixed(0)}%</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Beste Ligaer */}
+          {topLeagues.length > 0 && (
+            <div className="card-premium rounded-2xl p-5">
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-amber-400" />
+                Dine Beste Ligaer
+              </h3>
+              <div className="space-y-2">
+                {topLeagues.map((league, idx) => (
+                  <div key={idx} className="flex items-center justify-between p-3 bg-white/5 rounded-xl">
+                    <div>
+                      <p className="text-sm font-bold text-white">{league.league}</p>
+                      <p className="text-xs text-gray-400">{league.won}/{league.total} truffet</p>
+                    </div>
+                    <span className="text-xl font-black text-blue-400">{league.winRate.toFixed(0)}%</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

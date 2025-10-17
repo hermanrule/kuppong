@@ -1,0 +1,202 @@
+import React from "react";
+import { base44 } from "@/api/base44Client";
+import { useQuery } from "@tanstack/react-query";
+import { Zap, TrendingUp, Target, AlertCircle } from "lucide-react";
+import { motion } from "framer-motion";
+import LiveMatchCard from "../components/overview/LiveMatchCard";
+
+export default function HypePage() {
+const { data: coupons, isLoading } = useQuery({
+    **queryKey: \['active-coupons'],**
+
+    **queryFn: () => base44.entities.Coupon.filter({ status: 'pending' }, '-created\_date'),**
+
+    **initialData: \[],**
+
+});
+
+// Filter kuponger som er nære å vinne
+const closeCoupons = coupons.filter(coupon => {
+    **const wonMatches = coupon.matches?.filter(m => m.status === 'win').length || 0;**
+
+    **const totalMatches = coupon.matches?.length || 0;**
+
+    **const lostMatches = coupon.matches?.filter(m => m.status === 'loss').length || 0;**
+
+    
+
+    **// Vis kuponger hvor minst halvparten er vunnet og ingen er tapt**
+
+    **return lostMatches === 0 \&\& wonMatches >= totalMatches / 2 \&\& wonMatches < totalMatches;**
+
+});
+
+return (
+    **<div className="min-h-screen px-4 py-6 max-w-2xl mx-auto">**
+
+      **<div className="mb-8 text-center">**
+
+        **<motion.div**
+
+          **initial={{ scale: 0 }}**
+
+          **animate={{ scale: 1 }}**
+
+          **className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 rounded-full mb-4 border border-amber-500/30"**
+
+        **>**
+
+          **<Zap className="w-5 h-5 text-amber-400" />**
+
+          **<span className="text-sm font-bold text-amber-300">HYPE MODE</span>**
+
+        **</motion.div>**
+
+        **<h1 className="text-4xl font-black mb-2 bg-gradient-to-r from-amber-400 to-orange-400 bg-clip-text text-transparent">**
+
+          **Så nære!**
+
+        **</h1>**
+
+        **<p className="text-gray-400 text-sm">Kuponger som er på vei til å vinne</p>**
+
+      **</div>**
+
+
+
+      **{isLoading ? (**
+
+        **<div className="flex justify-center py-12">**
+
+          **<div className="w-12 h-12 border-4 border-amber-500/30 border-t-amber-500 rounded-full animate-spin"></div>**
+
+        **</div>**
+
+      **) : closeCoupons.length === 0 ? (**
+
+        **<div className="card-glass rounded-2xl p-12 text-center">**
+
+          **<AlertCircle className="w-16 h-16 text-gray-600 mx-auto mb-4" />**
+
+          **<p className="text-gray-300 font-semibold mb-2">Ingen aktive kuponger på vei til seier</p>**
+
+          **<p className="text-sm text-gray-500">Kuponger hvor minst halvparten er vunnet vil vises her</p>**
+
+        **</div>**
+
+      **) : (**
+
+        **<div className="space-y-6">**
+
+          **{closeCoupons.map(coupon => {**
+
+            **const wonMatches = coupon.matches?.filter(m => m.status === 'win').length || 0;**
+
+            **const totalMatches = coupon.matches?.length || 0;**
+
+            **const pendingMatches = coupon.matches?.filter(m => m.status === 'pending').length || 0;**
+
+
+
+            **return (**
+
+              **<motion.div**
+
+                **key={coupon.id}**
+
+                **initial={{ opacity: 0, y: 20 }}**
+
+                **animate={{ opacity: 1, y: 0 }}**
+
+                **className="card-glass rounded-3xl p-6 border-2 border-amber-500/30"**
+
+              **>**
+
+                **<div className="flex items-center justify-between mb-4">**
+
+                  **<h3 className="font-bold text-xl">{coupon.name}</h3>**
+
+                  **<div className="flex items-center gap-2 px-3 py-1.5 bg-amber-500/20 rounded-xl">**
+
+                    **<TrendingUp className="w-4 h-4 text-amber-400" />**
+
+                    **<span className="text-sm font-bold text-amber-300">**
+
+                      **{wonMatches}/{totalMatches}**
+
+                    **</span>**
+
+                  **</div>**
+
+                **</div>**
+
+
+
+                **<div className="grid grid-cols-3 gap-4 mb-6 p-4 bg-white/5 rounded-xl">**
+
+                  **<div className="text-center">**
+
+                    **<p className="text-3xl font-black text-amber-400">{pendingMatches}</p>**
+
+                    **<p className="text-xs text-gray-400 font-semibold mt-1">GJENSTÅR</p>**
+
+                  **</div>**
+
+                  **<div className="text-center">**
+
+                    **<p className="text-3xl font-black text-blue-400">{coupon.total\_odds?.toFixed(2)}</p>**
+
+                    **<p className="text-xs text-gray-400 font-semibold mt-1">ODDS</p>**
+
+                  **</div>**
+
+                  **<div className="text-center">**
+
+                    **<p className="text-3xl font-black text-emerald-400">{coupon.potential\_return?.toFixed(0)}</p>**
+
+                    **<p className="text-xs text-gray-400 font-semibold mt-1">GEVINST</p>**
+
+                  **</div>**
+
+                **</div>**
+
+
+
+                **<div className="space-y-3">**
+
+                  **<p className="text-sm font-bold text-gray-400 mb-2">GJENSTÅENDE KAMPER:</p>**
+
+                  **{coupon.matches?.filter(m => m.status === 'pending').map((match, idx) => (**
+
+                    **<LiveMatchCard**
+
+                      **key={idx}**
+
+                      **match={match}**
+
+                      **couponId={coupon.id}**
+
+                      **matchIndex={coupon.matches.indexOf(match)}**
+
+                      **onAutoUpdate={() => {}}**
+
+                    **/>**
+
+                  **))}**
+
+                **</div>**
+
+              **</motion.div>**
+
+            **);**
+
+          **})}**
+
+        **</div>**
+
+      **)}**
+
+    **</div>**
+
+);
+}

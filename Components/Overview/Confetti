@@ -1,0 +1,45 @@
+import React, { useEffect } from "react";
+import { motion } from "framer-motion";
+
+export default function Confetti({ onComplete }) {
+  useEffect(() => {
+    const audio = new Audio('data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBTGH0fPTgjMGHm7A7+OZSR0OWKzn77BdGAg+ltryv3EgBSuBz/LZizcIGWiz7OeiSw0MV6zn+rpgGQg+ltvywHMkBSt+zfDajTcJF2e+7eapUBELTqXk86liHAgzidT0xnwpBCRxw+/bljEKE2O56OORNBEORG');
+    audio.play().catch(() => {});
+
+    const timer = setTimeout(() => {
+      onComplete?.();
+    }, 3000);
+
+    return () => clearTimeout(timer);
+  }, [onComplete]);
+
+  return (
+    <div className="fixed inset-0 pointer-events-none z-[9999]">
+      {[...Array(30)].map((_, i) => (
+        <motion.div
+          key={i}
+          className="absolute"
+          style={{
+            left: `${Math.random() * 100}%`,
+            top: '-10px',
+            backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6'][Math.floor(Math.random() * 5)],
+            width: `${Math.random() * 10 + 5}px`,
+            height: `${Math.random() * 10 + 5}px`,
+            borderRadius: Math.random() > 0.5 ? '50%' : '0',
+          }}
+          animate={{
+            y: ['0vh', '100vh'],
+            x: [0, Math.random() * 200 - 100],
+            rotate: [0, Math.random() * 720],
+            opacity: [1, 0],
+          }}
+          transition={{
+            duration: Math.random() * 2 + 2,
+            delay: Math.random() * 0.5,
+            ease: 'linear',
+          }}
+        />
+      ))}
+    </div>
+  );
+}

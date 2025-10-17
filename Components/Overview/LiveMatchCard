@@ -1,0 +1,494 @@
+import React, { useState, useEffect } from "react";
+import { motion } from "framer-motion";
+import { Clock, CheckCircle2, XCircle, Flame, ArrowUp, ArrowDown, Users, Trophy, Sparkles, Star, Target } from "lucide-react";
+import { base44 } from "@/api/base44Client";
+
+export default function LiveMatchCard({ match, couponId, matchIndex, onAutoUpdate }) {
+  const [liveData, setLiveData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [hint, setHint] = useState("");
+
+  useEffect(() => {
+    if (match.status === 'pending' || match.status === 'win' || match.status === 'loss') {
+      fetchLiveData();
+      if (match.status === 'pending') {
+        const interval = setInterval(fetchLiveData, 60000);
+        return () => clearInterval(interval);
+      }
+    }
+  }, [match.home_team, match.away_team, match.status]);
+
+  const fetchLiveData = async () => {
+    setLoading(true);
+    try {
+      try {
+        const response = await base44.integrations.Core.CallBackendFunction({
+          function_name: "get_live_match",
+          home_team: match.home_team,
+          away_team: match.away_team
+        });
+
+        if (response.found) {
+          setLiveData({
+            ...response,
+            status: response.status === 'FT' ? 'finished' : 
+                   response.status === 'LIVE' || response.status === '1H' || response.status === '2H' ? 'live' : 
+                   'not_started'
+          });
+          const result = evaluateBet({
+            ...response,
+            status: response.status === 'FT' ? 'finished' : 
+                   response.status === 'LIVE' || response.status === '1H' || response.status === '2H' ? 'live' : 
+                   'not_started'
+          });
+          
+          if (result.status !== match.status && match.status === 'pending') {
+            onAutoUpdate(couponId, matchIndex, result.status);
+          }
+          setHint(result.hint);
+          setLoading(false);
+          return;
+        }
+      } catch (backendError) {
+        console.log('Backend function not available, falling back to LLM');
+      }
+
+      const response = await base44.integrations.Core.InvokeLLM({
+        prompt: `Hent ${match.status === 'pending' ? 'live' : 'sluttresultat'} for fotballkampen "${match.home_team} vs ${match.away_team}" i ligaen ${match.league || 'ukjent liga'}. 
+        Gi meg kun strukturert data: hjemmescore, bortescore, minutt (hvis live), status (live/finished/not_started).
+        Hvis kampen ikke er startet eller du ikke finner data, returner null.`,
+        add_context_from_internet: true,
+        response_json_schema: {
+          type: "object",
+          properties: {
+            home_score: { type: "number" },
+            away_score: { type: "number" },
+            minute: { type: "string" },
+            status: { type: "string" },
+            found: { type: "boolean" }
+          }
+        }
+      });
+
+      if (response.found) {
+        setLiveData(response);
+        const result = evaluateBet(response);
+        
+        if (result.status !== match.status && match.status === 'pending') {
+          onAutoUpdate(couponId, matchIndex, result.status);
+        }
+        setHint(result.hint);
+      }
+    } catch (error) {
+      console.error('Failed to fetch live data:', error);
+    }
+    setLoading(false);
+  };
+
+  const evaluateBet = (data) => {
+    const { home_score, away_score, status } = data;
+    const totalGoals = home_score + away_score;
+    const betType = match.bet_type.toLowerCase();
+
+    if (betType.includes('over') || betType.includes('under')) {
+      const threshold = parseFloat(betType.match(/[\d.]+/)?.[0] || 2.5);
+      
+      if (betType.includes('over')) {
+        if (totalGoals > threshold) {
+          return { status: 'win', hint: `✅ ${totalGoals} mål! Over ${threshold}`, needMore: 0 };
+        } else if (status === 'finished') {
+          return { status: 'loss', hint: `❌ Kun ${totalGoals} mål`, needMore: 0 };
+        } else {
+          const needed = Math.ceil(threshold + 1 - totalGoals);
+          return { status: 'pending', hint: `Trenger ${needed} mål til`, needMore: needed };
+        }
+      } else {
+        if (totalGoals < threshold && status === 'finished') {
+          return { status: 'win', hint: `✅ Under ${threshold}`, needMore: 0 };
+        } else if (totalGoals >= threshold) {
+          return { status: 'loss', hint: `❌ Over grensen`, needMore: 0 };
+        } else {
+          return { status: 'pending', hint: `Må holde under ${threshold}`, needMore: 0 };
+        }
+      }
+    }
+
+    if (betType.includes('btts')) {
+      const bothScored = home_score > 0 && away_score > 0;
+      
+      if (betType.includes('no')) {
+        if (status === 'finished' && !bothScored) {
+          return { status: 'win', hint: '✅ BTTS No' };
+        } else if (bothScored) {
+          return { status: 'loss', hint: '❌ Begge scoret' };
+        } else {
+          return { status: 'pending', hint: 'Må holde nullen' };
+        }
+      } else {
+        if (bothScored) {
+          return { status: 'win', hint: '✅ Begge scoret' };
+        } else if (status === 'finished') {
+          return { status: 'loss', hint: '❌ Et lag scoret ikke' };
+        } else {
+          const needsGoal = home_score === 0 ? match.home_team : match.away_team;
+          return { status: 'pending', hint: `${needsGoal} må score` };
+        }
+      }
+    }
+
+    if (betType.includes('hjemmeseier') || betType.includes('home') || betType === 'h' || betType === '1') {
+      if (status === 'finished') {
+        if (home_score > away_score) {
+          return { status: 'win', hint: `✅ ${match.home_team} vant!` };
+        } else {
+          return { status: 'loss', hint: `❌ ${match.home_team} vant ikke` };
+        }
+      } else {
+        if (home_score > away_score) {
+          return { status: 'pending', hint: `${match.home_team} leder` };
+        } else {
+          return { status: 'pending', hint: `${match.home_team} må snu` };
+        }
+      }
+    }
+
+    if (betType.includes('uavgjort') || betType.includes('draw') || betType === 'u' || betType === 'x') {
+      if (status === 'finished') {
+        if (home_score === away_score) {
+          return { status: 'win', hint: `✅ Uavgjort!` };
+        } else {
+          return { status: 'loss', hint: `❌ Ikke uavgjort` };
+        }
+      } else {
+        if (home_score === away_score) {
+          return { status: 'pending', hint: 'Uavgjort nå' };
+        } else {
+          return { status: 'pending', hint: 'Må bli uavgjort' };
+        }
+      }
+    }
+
+    if (betType.includes('borteseier') || betType.includes('away') || betType === 'b' || betType === '2') {
+      if (status === 'finished') {
+        if (away_score > home_score) {
+          return { status: 'win', hint: `✅ ${match.away_team} vant!` };
+        } else {
+          return { status: 'loss', hint: `❌ ${match.away_team} vant ikke` };
+        }
+      } else {
+        if (away_score > home_score) {
+          return { status: 'pending', hint: `${match.away_team} leder` };
+        } else {
+          return { status: 'pending', hint: `${match.away_team} må snu` };
+        }
+      }
+    }
+
+    return { status: 'pending', hint: 'Følger med...' };
+  };
+
+  const getBetDisplay = () => {
+    const betType = match.bet_type.toLowerCase();
+    
+    if (betType.includes('hjemmeseier') || betType.includes('home') || betType === 'h' || betType === '1') {
+      return {
+        icon: Trophy,
+        title: `${match.home_team.split(' ')[0]} SEIER`,
+        color: 'text-emerald-400',
+        bg: 'bg-emerald-500/10',
+        border: 'border-emerald-500/30'
+      };
+    }
+
+    if (betType.includes('uavgjort') || betType.includes('draw') || betType === 'u' || betType === 'x') {
+      return {
+        icon: Trophy,
+        title: 'UAVGJORT',
+        color: 'text-amber-400',
+        bg: 'bg-amber-500/10',
+        border: 'border-amber-500/30'
+      };
+    }
+
+    if (betType.includes('borteseier') || betType.includes('away') || betType === 'b' || betType === '2') {
+      return {
+        icon: Trophy,
+        title: `${match.away_team.split(' ')[0]} SEIER`,
+        color: 'text-blue-400',
+        bg: 'bg-blue-500/10',
+        border: 'border-blue-500/30'
+      };
+    }
+    
+    if (betType.includes('over')) {
+      const threshold = betType.match(/[\d.]+/)?.[0] || '2.5';
+      return {
+        icon: ArrowUp,
+        title: `OVER ${threshold}`,
+        color: 'text-amber-400',
+        bg: 'bg-amber-500/10',
+        border: 'border-amber-500/30'
+      };
+    }
+    
+    if (betType.includes('under')) {
+      const threshold = betType.match(/[\d.]+/)?.[0] || '2.5';
+      return {
+        icon: ArrowDown,
+        title: `UNDER ${threshold}`,
+        color: 'text-blue-400',
+        bg: 'bg-blue-500/10',
+        border: 'border-blue-500/30'
+      };
+    }
+    
+    if (betType.includes('btts')) {
+      return {
+        icon: Users,
+        title: 'BTTS',
+        color: 'text-purple-400',
+        bg: 'bg-purple-500/10',
+        border: 'border-purple-500/30'
+      };
+    }
+    
+    return {
+      icon: Trophy,
+      title: betType.toUpperCase().substring(0, 15),
+      color: 'text-slate-400',
+      bg: 'bg-slate-500/10',
+      border: 'border-slate-500/30'
+    };
+  };
+
+  const betDisplay = getBetDisplay();
+  const BetIcon = betDisplay.icon;
+
+  const statusConfig = {
+    win: { 
+      icon: CheckCircle2, 
+      color: 'text-emerald-400', 
+      bg: 'from-emerald-500/20 to-teal-500/20',
+      border: 'border-emerald-500/50',
+      label: 'VUNNET',
+      cardBg: 'from-emerald-500/10 to-teal-500/10',
+      glow: 'shadow-emerald-500/30'
+    },
+    loss: { 
+      icon: XCircle, 
+      color: 'text-red-400', 
+      bg: 'from-red-500/20 to-pink-500/20',
+      border: 'border-red-500/40',
+      label: 'TAPT',
+      cardBg: 'from-red-500/5 to-pink-500/5',
+      glow: ''
+    },
+    pending: { 
+      icon: liveData?.status === 'live' ? Flame : Clock, 
+      color: liveData?.status === 'live' ? 'text-amber-400' : 'text-blue-400', 
+      bg: liveData?.status === 'live' ? 'from-amber-500/20 to-orange-500/20' : 'from-blue-500/20 to-purple-500/20',
+      border: liveData?.status === 'live' ? 'border-amber-500/40' : 'border-blue-500/40',
+      label: liveData?.status === 'live' ? 'LIVE' : 'VENTER',
+      cardBg: 'from-slate-900/50 to-slate-800/50',
+      glow: liveData?.status === 'live' ? 'shadow-amber-500/20' : ''
+    }
+  };
+
+  const config = statusConfig[match.status];
+  const Icon = config.icon;
+
+  // Extract evaluation result
+  const evaluation = liveData ? evaluateBet(liveData) : null;
+  const needMore = evaluation?.needMore || 0;
+  const totalGoals = liveData ? (liveData.home_score + liveData.away_score) : 0;
+  const betType = match.bet_type.toLowerCase();
+  const threshold = parseFloat(betType.match(/[\d.]+/)?.[0] || 2.5);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className="relative rounded-2xl overflow-hidden"
+    >
+      <div className={`bg-gradient-to-br ${config.cardBg} border-2 ${config.border} p-4 ${config.glow ? `shadow-lg ${config.glow}` : ''} relative overflow-hidden`}>
+        
+        {/* Sparkle effects for winning matches */}
+        {match.status === 'win' && (
+          <>
+            <motion.div
+              className="absolute top-3 right-3 z-20"
+              animate={{ 
+                rotate: [0, 360],
+                scale: [1, 1.2, 1]
+              }}
+              transition={{ duration: 2, repeat: Infinity }}
+            >
+              <Star className="w-6 h-6 text-amber-400 fill-amber-400" />
+            </motion.div>
+            <motion.div
+              className="absolute top-3 left-3 z-20"
+              animate={{ 
+                rotate: [360, 0],
+                scale: [1, 1.2, 1]
+              }}
+              transition={{ duration: 2, repeat: Infinity, delay: 0.5 }}
+            >
+              <Sparkles className="w-5 h-5 text-emerald-400" />
+            </motion.div>
+            <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/20 via-transparent to-amber-500/20 animate-pulse" />
+          </>
+        )}
+
+        {/* Header: Liga + Status */}
+        <div className="flex items-center justify-between mb-4 relative z-10">
+          {match.league && (
+            <span className="text-[10px] font-black text-blue-400 bg-blue-500/10 px-3 py-1 rounded-full border border-blue-500/20">
+              {match.league.substring(0, 20)}
+            </span>
+          )}
+          <motion.div 
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r ${config.bg} border ${config.border}`}
+            animate={match.status === 'win' ? { 
+              scale: [1, 1.05, 1],
+              boxShadow: [
+                '0 0 10px rgba(16, 185, 129, 0.3)',
+                '0 0 20px rgba(16, 185, 129, 0.5)',
+                '0 0 10px rgba(16, 185, 129, 0.3)'
+              ]
+            } : {}}
+            transition={{ duration: 1, repeat: match.status === 'win' ? Infinity : 0 }}
+          >
+            <Icon className={`w-4 h-4 ${config.color}`} />
+            <span className={`text-xs font-black ${config.color}`}>{config.label}</span>
+          </motion.div>
+        </div>
+
+        {/* Match Teams */}
+        <div className="text-center mb-4 relative z-10">
+          <div className="flex items-center justify-between text-white font-bold text-sm mb-2">
+            <span className="flex-1 text-left">{match.home_team}</span>
+            <span className="text-slate-600 text-xs mx-2">VS</span>
+            <span className="flex-1 text-right">{match.away_team}</span>
+          </div>
+        </div>
+
+        {/* SCORE - BIG and CLEAR */}
+        {liveData && liveData.found && (
+          <motion.div 
+            initial={match.status === 'win' ? { scale: 0.9 } : {}}
+            animate={match.status === 'win' ? { 
+              scale: [1, 1.03, 1],
+            } : {}}
+            transition={{ duration: 1.2, repeat: match.status === 'win' ? Infinity : 0 }}
+            className={`relative z-10 mb-4 p-6 rounded-2xl border-2 backdrop-blur-sm ${
+              match.status === 'win' 
+                ? 'bg-gradient-to-r from-emerald-500/30 via-teal-500/30 to-emerald-500/30 border-emerald-400/50' 
+                : 'bg-slate-800/50 border-slate-700/50'
+            }`}
+          >
+            <div className="flex items-center justify-center gap-6">
+              <div className="text-center">
+                <div className={`text-5xl font-black ${match.status === 'win' ? 'text-emerald-300' : 'text-white'}`}>
+                  {liveData.home_score}
+                </div>
+              </div>
+              <div className={`text-3xl font-black ${match.status === 'win' ? 'text-emerald-500' : 'text-slate-700'}`}>
+                -
+              </div>
+              <div className="text-center">
+                <div className={`text-5xl font-black ${match.status === 'win' ? 'text-emerald-300' : 'text-white'}`}>
+                  {liveData.away_score}
+                </div>
+              </div>
+              {match.status === 'win' && (
+                <motion.div
+                  animate={{ 
+                    rotate: [0, 10, -10, 10, 0],
+                    scale: [1, 1.1, 1]
+                  }}
+                  transition={{ duration: 0.8, repeat: Infinity, repeatDelay: 1.5 }}
+                >
+                  <Trophy className="w-8 h-8 text-amber-400 fill-amber-400" />
+                </motion.div>
+              )}
+            </div>
+            
+            {liveData.minute && match.status === 'pending' && (
+              <div className="flex items-center justify-center gap-2 mt-3 px-3 py-1 bg-red-500/20 border border-red-500/40 rounded-full mx-auto w-fit">
+                <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                <span className="text-xs font-black text-red-400">{liveData.minute}'</span>
+              </div>
+            )}
+          </motion.div>
+        )}
+
+        {/* WHAT WE NEED - Visual Progress for Over/Under */}
+        {liveData && (betType.includes('over') || betType.includes('under')) && match.status === 'pending' && (
+          <div className="mb-4 p-4 bg-white/5 rounded-xl border border-white/10 relative z-10">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-slate-400">MÅL TRACKER</span>
+              <span className="text-xs font-bold text-white">{totalGoals} / {threshold}</span>
+            </div>
+            
+            {/* Visual Goal Tracker */}
+            <div className="flex gap-1 mb-3">
+              {[...Array(Math.ceil(threshold + 1))].map((_, i) => (
+                <div 
+                  key={i}
+                  className={`flex-1 h-3 rounded-full transition-all ${
+                    i < totalGoals 
+                      ? 'bg-gradient-to-r from-emerald-500 to-teal-500 shadow-lg shadow-emerald-500/50' 
+                      : 'bg-slate-800 border border-slate-700'
+                  }`}
+                />
+              ))}
+            </div>
+            
+            {needMore > 0 && (
+              <div className="flex items-center gap-2 justify-center px-3 py-2 bg-amber-500/10 rounded-lg border border-amber-500/20">
+                <Target className="w-4 h-4 text-amber-400" />
+                <span className="text-sm font-black text-amber-400">
+                  Trenger {needMore} mål til! 🎯
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* BET INFO */}
+        <div className={`p-3 rounded-xl border mb-3 relative z-10 ${match.status === 'win' ? 'bg-emerald-500/10 border-emerald-500/40' : `${betDisplay.bg} ${betDisplay.border}`}`}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BetIcon className={`w-5 h-5 ${match.status === 'win' ? 'text-emerald-400' : betDisplay.color}`} />
+              <span className={`text-sm font-black ${match.status === 'win' ? 'text-emerald-400' : betDisplay.color}`}>
+                {betDisplay.title}
+              </span>
+            </div>
+            <motion.span 
+              className={`text-xl font-black ${match.status === 'win' ? 'text-emerald-400' : 'text-white'}`}
+              animate={match.status === 'win' ? {
+                scale: [1, 1.1, 1]
+              } : {}}
+              transition={{ duration: 0.5, repeat: match.status === 'win' ? Infinity : 0, repeatDelay: 1 }}
+            >
+              {match.odds?.toFixed(2)}
+            </motion.span>
+          </div>
+        </div>
+
+        {/* Status Message */}
+        {hint && (
+          <div className={`text-sm font-bold text-center relative z-10 py-2 px-3 rounded-lg ${
+            match.status === 'win' 
+              ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' 
+              : match.status === 'loss'
+              ? 'bg-red-500/10 text-red-300 border border-red-500/30'
+              : 'bg-slate-800/50 text-slate-300 border border-slate-700/50'
+          }`}>
+            {hint}
+          </div>
+        )}
+      </div>
+    </motion.div>
+  );
+}

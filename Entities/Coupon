@@ -1,0 +1,93 @@
+{
+  "name": "Coupon",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Navn på kupong"
+    },
+    "risk_level": {
+      "type": "string",
+      "enum": [
+        "safe",
+        "balanced",
+        "risky"
+      ],
+      "default": "balanced",
+      "description": "Risikonivå"
+    },
+    "coupon_image_url": {
+      "type": "string",
+      "description": "URL til opplastet kupongbilde"
+    },
+    "coupon_id": {
+      "type": "string",
+      "description": "Kupong-ID fra bookmaker"
+    },
+    "bookmaker": {
+      "type": "string",
+      "description": "Navn på bookmaker"
+    },
+    "matches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "home_team": {
+            "type": "string"
+          },
+          "away_team": {
+            "type": "string"
+          },
+          "bet_type": {
+            "type": "string"
+          },
+          "odds": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "win",
+              "loss"
+            ]
+          },
+          "league": {
+            "type": "string",
+            "description": "Liga/turnering (f.eks. Premier League, Champions League)"
+          }
+        }
+      }
+    },
+    "stake": {
+      "type": "number"
+    },
+    "potential_return": {
+      "type": "number"
+    },
+    "actual_return": {
+      "type": "number"
+    },
+    "total_odds": {
+      "type": "number"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "won",
+        "lost"
+      ]
+    },
+    "date": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "matches",
+    "stake",
+    "status"
+  ]
+}

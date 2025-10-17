@@ -1,0 +1,179 @@
+import React, { useState } from "react";
+import { base44 } from "@/api/base44Client";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Plus, TrendingUp, AlertCircle, Sparkles } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+
+import ImportForm from "../components/overview/ImportForm";
+import CouponCard from "../components/overview/CouponCard";
+import StatsBar from "../components/overview/StatsBar";
+
+export default function OversiktPage() {
+  const [showImport, setShowImport] = useState(false);
+  const queryClient = useQueryClient();
+
+  const { data: allCoupons, isLoading } = useQuery({
+    queryKey: ['all-coupons'],
+    queryFn: () => base44.entities.Coupon.list('-created_date'),
+    initialData: [],
+  });
+
+  const activeCoupons = allCoupons.filter(c => c.status === 'pending');
+
+  const createCouponMutation = useMutation({
+    mutationFn: (couponData) => base44.entities.Coupon.create(couponData),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['all-coupons'] });
+      setShowImport(false);
+    },
+  });
+
+  const updateCouponMutation = useMutation({
+    mutationFn: ({ id, data }) => base44.entities.Coupon.update(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['all-coupons'] });
+    },
+  });
+
+  const deleteCouponMutation = useMutation({
+    mutationFn: (id) => base44.entities.Coupon.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['all-coupons'] });
+    },
+  });
+
+  const handleImport = (couponData) => {
+    createCouponMutation.mutate(couponData);
+  };
+
+  const handleMatchUpdate = (couponId, matchIndex, newStatus) => {
+    const coupon = allCoupons.find(c => c.id === couponId);
+    if (!coupon) return;
+
+    const updatedMatches = [...coupon.matches];
+    updatedMatches[matchIndex] = { ...updatedMatches[matchIndex], status: newStatus };
+
+    const wonMatches = updatedMatches.filter(m => m.status === 'win').length;
+    const lostMatches = updatedMatches.filter(m => m.status === 'loss').length;
+    const totalMatches = updatedMatches.length;
+    const pendingMatches = totalMatches - wonMatches - lostMatches;
+    
+    let couponStatus = coupon.status;
+    let actualReturn = coupon.actual_return || 0;
+    
+    if (pendingMatches === 0) {
+      if (wonMatches === totalMatches) {
+        couponStatus = 'won';
+        actualReturn = coupon.potential_return;
+      } else if (lostMatches > 0) {
+        couponStatus = 'lost';
+        actualReturn = 0;
+      }
+    } else {
+      couponStatus = 'pending';
+    }
+
+    updateCouponMutation.mutate({
+      id: couponId,
+      data: { 
+        matches: updatedMatches, 
+        status: couponStatus, 
+        actual_return: actualReturn 
+      }
+    });
+  };
+
+  const handleDelete = (couponId) => {
+    if (confirm('Er du sikker på at du vil slette denne kuppongen?')) {
+      deleteCouponMutation.mutate(couponId);
+    }
+  };
+
+  return (
+    <div className="min-h-screen px-4 py-6 max-w-2xl mx-auto">
+      <motion.div 
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="mb-8 text-center"
+      >
+        <div className="inline-flex items-center gap-2 px-5 py-2 card-glass rounded-full mb-4 border border-blue-500/20">
+          <Sparkles className="w-4 h-4 text-blue-400" />
+          <span className="text-xs font-black tracking-widest text-blue-300">BETTING TRACKER</span>
+        </div>
+        <h1 className="text-5xl font-black mb-3 bg-gradient-to-r from-blue-400 via-purple-400 to-pink-400 bg-clip-text text-transparent">
+          Oversikt
+        </h1>
+        <p className="text-slate-400 text-sm font-medium">Spor og analyser dine kuponger i sanntid</p>
+      </motion.div>
+
+      <StatsBar coupons={allCoupons} />
+
+      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="mb-6">
+        <Button
+          onClick={() => setShowImport(!showImport)}
+          className="w-full h-16 gradient-primary hover:shadow-2xl text-white font-black text-lg rounded-2xl border border-blue-400/20 relative overflow-hidden group"
+        >
+          <div className="absolute inset-0 bg-gradient-to-r from-blue-600/0 via-blue-400/20 to-blue-600/0 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-1000" />
+          <Plus className="w-6 h-6 mr-2 relative z-10" />
+          <span className="relative z-10">Ny Kuppong</span>
+        </Button>
+      </motion.div>
+
+      <AnimatePresence>
+        {showImport && (
+          <ImportForm
+            onImport={handleImport}
+            onCancel={() => setShowImport(false)}
+            isLoading={createCouponMutation.isPending}
+          />
+        )}
+      </AnimatePresence>
+
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-1 h-8 bg-gradient-to-b from-blue-500 to-purple-500 rounded-full shadow-lg shadow-blue-500/50" />
+          <h2 className="text-2xl font-black text-slate-200">Aktive Kuponger</h2>
+          <span className="px-4 py-1.5 card-glass rounded-xl text-sm font-black text-blue-400 border border-blue-500/20">
+            {activeCoupons.length}
+          </span>
+        </div>
+
+        {isLoading ? (
+          <div className="flex justify-center py-16">
+            <div className="relative">
+              <div className="w-16 h-16 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin" />
+              <div className="absolute inset-0 blur-xl bg-blue-500/20 rounded-full" />
+            </div>
+          </div>
+        ) : activeCoupons.length === 0 ? (
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="card-premium rounded-3xl p-16 text-center border border-slate-700/50"
+          >
+            <div className="w-24 h-24 mx-auto mb-6 card-glass rounded-full flex items-center justify-center border border-slate-700/50">
+              <AlertCircle className="w-12 h-12 text-slate-600" />
+            </div>
+            <p className="text-slate-300 font-bold text-lg mb-2">Ingen aktive kuponger</p>
+            <p className="text-sm text-slate-500">Klikk på Ny Kuppong for å komme i gang</p>
+          </motion.div>
+        ) : (
+          <div className="space-y-5">
+            <AnimatePresence>
+              {activeCoupons.map((coupon, index) => (
+                <CouponCard
+                  key={coupon.id}
+                  coupon={coupon}
+                  index={index}
+                  onMatchUpdate={handleMatchUpdate}
+                  onDelete={handleDelete}
+                />
+              ))}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
